@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZEMA: Confidence-Calibrated Signed Descent with Only One State</title>
+<meta name="description" content="OPT 2026 (NeurIPS workshop). ZEMA forms Adam's confidence in each gradient sign from the current batch, then smooths it: one optimizer state per parameter instead of two, ahead of AdamW in 160M pretraining, at 4.6% more time per step.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ZEMA: Confidence-Calibrated Signed Descent with Only One State">
+<meta property="og:description" content="Adam's confidence-scaled sign step, with one optimizer state instead of two. OPT 2026 · Ali Dadsetan, Domenic Rosati & Frank Rudzicz.">
+<meta property="og:image" content="https://alidadsetan.github.io/zema-page/assets/social-card.png">
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&family=Raleway:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {
+    delimiters: [{left: '\\[', right: '\\]', display: true}, {left: '\\(', right: '\\)', display: false}],
+    macros: {'\\erf': '\\operatorname{erf}', '\\SE': '\\operatorname{SE}', '\\KL': '\\mathrm{KL}', '\\Bern': '\\mathrm{Bern}'}
+  });"></script>
+
+<style>
+  :root {
+    /* Paul Tol "vibrant" palette, the same values as the poster (poster.tex, make_figures.py) */
+    --warm: #ee7733;          /* posterwarm: rules and box backgrounds */
+    --grey: #bbbbbb;          /* postergrey: hero frame, box titles, footer */
+    --warm-tint: #fbe1d2;     /* posterwarm!22!white: takeaway box body */
+    --grey-tint: #f1f1f1;     /* postergrey!20!white */
+    --ink: #242424;           /* Dal "Wingtip Black": text */
+    --ink-2: #5a5a5a;
+    --rule: #e4e4e4;
+    --link-hover: #0077bb;
+    --adam: #0077bb;          /* AdamW (blue) */
+    --adam-tint: #e0eff7;     /* adamc!12 */
+    --zema: #ee3377;          /* ZEMA, ours (magenta) */
+    --zema-tint: #fde6ef;     /* zemac!12 */
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: "Lato", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 18px;
+    line-height: 1.6;
+    color: var(--ink);
+    background: #fff;
+  }
+  a { color: inherit; text-decoration-color: var(--warm); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  a:hover { color: var(--link-hover); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+  h1, h2, h3, .part, .stat-num, .num { font-family: "Raleway", "Lato", sans-serif; font-variant-numeric: lining-nums; }
+
+  /* ---------- title block ---------- */
+  header { text-align: center; padding: 64px 0 28px; }
+  .venue {
+    display: inline-block; font-size: .8rem; font-weight: 700; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--ink);
+    border: 2px solid var(--warm); border-radius: 999px; padding: .2rem .9rem; margin-bottom: 18px;
+  }
+  h1 { font-size: clamp(1.9rem, 4.6vw, 2.75rem); line-height: 1.2; font-weight: 800; margin: 0 auto 20px; max-width: 820px; }
+  .nb { white-space: nowrap; }
+  .authors { font-size: 1.2rem; margin: 0 0 4px; }
+  .authors a { margin: 0 .6rem; font-weight: 700; display: inline-block; }
+  .affil { color: var(--ink-2); margin: 0 0 26px; }
+  .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: .5rem;
+    background: var(--ink); color: #fff; text-decoration: none; font-weight: 700; font-size: .95rem;
+    padding: .55rem 1.15rem; border-radius: 999px; transition: background .15s;
+  }
+  .btn:hover { background: var(--warm); color: var(--ink); }
+  .btn svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+
+  /* ---------- hero box: the two algorithms side by side, four numbers ---------- */
+  .hero {
+    border: 4px solid var(--grey); border-radius: 14px; padding: 26px 24px 24px; margin: 28px 0 0;
+    text-align: center;
+  }
+  .hero h2 { font-size: clamp(1.3rem, 3.1vw, 1.75rem); line-height: 1.25; margin: 0 0 20px; }
+  .algs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; text-align: left; margin: 0 0 24px; }
+  .alg { border: 2px solid var(--c); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+  .alg.adam { --c: var(--adam); --t: var(--adam-tint); }
+  .alg.zema { --c: var(--zema); --t: var(--zema-tint); }
+  .alg .t { background: var(--c); color: #fff; font-weight: 700; font-size: 1.02rem; padding: 4px 12px; }
+  .alg ol { list-style: none; margin: 0; padding: 4px 0; flex: 1; counter-reset: line; }
+  .alg li {
+    counter-increment: line; display: grid; grid-template-columns: 1.1rem 1fr auto; column-gap: 8px;
+    align-items: center; padding: 4px 10px; font-size: .92rem; line-height: 1.35;
+  }
+  .alg .m { white-space: nowrap; overflow-x: auto; overflow-y: hidden; }
+  .alg li::before { content: counter(line); color: #9a9a9a; font-size: .78rem; text-align: right; }
+  .alg li.st { background: var(--t); }
+  .alg .cm { color: #777; font-size: .78rem; text-align: right; max-width: 8.5em; line-height: 1.25; }
+  .alg .cm b { color: var(--c); }
+  .alg .cm .katex { white-space: nowrap; }
+  .alg .foot { border-top: 1.5px dashed var(--grey); font-style: italic; text-align: center; padding: 5px 10px; font-size: .9rem; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .stats.three { grid-template-columns: repeat(3, 1fr); margin: 18px 0 6px; text-align: center; }
+  .stat-num { font-size: clamp(1.6rem, 3.4vw, 2.2rem); font-weight: 800; line-height: 1.1; white-space: nowrap; }
+  .stat-num .x { font-family: "Lato", sans-serif; font-weight: 700; }
+  .stat-label { font-size: .88rem; color: var(--ink-2); margin-top: 6px; line-height: 1.35; }
+
+  /* ---------- abstract ---------- */
+  details.abstract { margin: 28px 0 0; border-left: 4px solid var(--warm); padding: 4px 0 4px 18px; }
+  details.abstract summary { cursor: pointer; font-weight: 700; font-family: "Raleway", sans-serif; font-size: 1.1rem; }
+  details.abstract p { color: #333; margin: 10px 0 4px; text-align: justify; hyphens: auto; }
+
+  /* ---------- parts and numbered blocks ---------- */
+  .part {
+    margin: 76px 0 0; padding-top: 22px; border-top: 1px solid var(--grey);
+    font-size: .82rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--ink-2);
+  }
+  section.block { margin: 34px 0 0; }
+  section.block h3 {
+    display: flex; align-items: center; gap: 14px;
+    font-size: 1.45rem; line-height: 1.25; margin: 0 0 16px; padding-bottom: 10px; border-bottom: 3px solid var(--warm);
+  }
+  .num {
+    flex: none; min-width: 2rem; height: 2rem; padding: 0 .45rem; border-radius: 999px; background: var(--warm); color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; font-weight: 800;
+  }
+  section.block p, section.block li { margin: 0 0 12px; }
+  .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+
+  figure { margin: 22px auto; max-width: 780px; }
+  figure img { width: 100%; height: auto; display: block; }
+  figcaption { font-size: .9rem; color: var(--ink-2); margin-top: 8px; line-height: 1.45; }
+  figure.wide { max-width: 872px; }
+  .fig-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* the two implementation details: picture first, two sentences, then a pointer to the paper */
+  section.impl { margin-top: 40px; }
+  section.impl h3 { font-size: 1.3rem; }
+  section.impl .num { font-size: .95rem; }
+  .paper-ref { font-size: .92rem; color: var(--ink-2); }
+  .paper-ref a { font-weight: 700; color: var(--ink); }
+
+  .insight { border: 1.5px solid var(--grey); border-radius: 8px; background: var(--warm-tint); margin: 18px 0; overflow: hidden; }
+  .insight .title { background: var(--grey); color: var(--ink); font-weight: 700; padding: 6px 16px; font-size: .95rem; }
+  .insight .body { padding: 12px 16px; font-size: 1.05rem; }
+  .takeaway { margin-top: 44px; }
+  .takeaway .body { font-size: 1.12rem; }
+
+  /* ---------- citation, references, footer ---------- */
+  .bib { position: relative; }
+  .bib pre {
+    background: var(--grey-tint); border: 1px solid var(--grey); border-radius: 8px; padding: 16px 18px; overflow-x: auto;
+    font-size: .85rem; line-height: 1.5; margin: 0;
+  }
+  .copy {
+    position: absolute; top: 10px; right: 10px; font: inherit; font-size: .8rem; font-weight: 700;
+    background: #fff; border: 1px solid #bbb; border-radius: 6px; padding: 3px 10px; cursor: pointer;
+  }
+  .copy:hover { border-color: var(--warm); }
+  .refs { font-size: .85rem; color: var(--ink-2); margin: 40px 0 0; padding: 0 0 0 1.6rem; }
+  .refs li { margin-bottom: 3px; }
+  footer { margin: 64px 0 0; padding: 22px 24px 28px; background: var(--grey); border-top: 6px solid var(--warm); color: var(--ink); font-size: .9rem; text-align: center; }
+  footer a { margin: 0 .4rem; text-decoration-color: var(--ink); }
+  footer a:hover { color: var(--ink); text-decoration-color: var(--warm); }
+
+  /* poster preview (the poster is portrait, 61 x 85 cm) */
+  .poster-link { display: block; max-width: 560px; margin: 0 auto; border: 4px solid var(--grey); border-radius: 10px; overflow: hidden; transition: border-color .15s; }
+  .poster-link:hover { border-color: var(--warm); }
+  .poster-link img { display: block; width: 100%; height: auto; }
+
+  /* the summary box spans both poster columns: let it run wider than the text on desktop */
+  @media (min-width: 1100px) {
+    .hero { margin-left: -48px; margin-right: -48px; }
+  }
+  @media (max-width: 1099px) {
+    .algs { grid-template-columns: 1fr; }
+    .alg .cm { max-width: none; }
+  }
+  @media (max-width: 760px) {
+    .fig-scroll img { min-width: 660px; }
+    .fig-scroll + figcaption::before { content: "Scroll sideways to see the whole figure. "; font-style: italic; }
+  }
+  @media (max-width: 640px) {
+    body { font-size: 17px; }
+    .stats { grid-template-columns: repeat(2, 1fr); row-gap: 22px; }
+    .stats.three { grid-template-columns: 1fr; }
+    .hero { padding: 20px 12px; }
+    .alg li { grid-template-columns: 1.1rem 1fr; padding: 5px 8px; }
+    .alg li { font-size: .86rem; }
+    .alg .cm { grid-column: 2; text-align: left; max-width: none; }
+    section.block h3 { font-size: 1.25rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ===================== Title ===================== -->
+<header>
+  <div class="venue">OPT 2026 · NeurIPS Workshop</div>
+  <h1>ZEMA: <span class="nb">Confidence-Calibrated</span> Signed Descent with Only One&nbsp;State</h1>
+  <p class="authors">
+    <a href="https://alidadsetan.github.io/">Ali Dadsetan</a>
+    <a href="https://domenicrosati.github.io/">Domenic Rosati</a>
+    <a href="https://web.cs.dal.ca/~rudzicz/">Frank Rudzicz</a>
+  </p>
+  <p class="affil">Dalhousie University &nbsp;·&nbsp; Vector Institute</p>
+  <nav class="links" aria-label="Paper links">
+    <a class="btn" href="https://openreview.net/forum?id=lW3IYfdGWk">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8 13h8v1.5H8V13zm0 3h8v1.5H8V16zm0-6h3v1.5H8V10z"/></svg>
+      Paper (OPT 2026)
+    </a>
+    <a class="btn" href="https://arxiv.org/abs/2611.04987">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h10l6 6v12H4V3zm9 1.8V10h5.2L13 4.8zM7 13h10v1.6H7V13zm0 3.2h10v1.6H7v-1.6z"/></svg>
+      arXiv
+    </a>
+    <a class="btn" href="https://github.com/alidadsetan/zema">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      Code
+    </a>
+    <a class="btn" href="assets/poster.pdf">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v12H3V4zm2 2v8h14V6H5zm5 12h4l1 2h2v1.5H7V20h2l1-2z"/></svg>
+      Poster
+    </a>
+    <a class="btn" href="#bibtex">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg>
+      BibTeX
+    </a>
+  </nav>
+</header>
+
+<!-- ===================== Hero box (the poster's centre: two algorithms, four numbers) ===================== -->
+<section class="hero" aria-label="Summary">
+  <h2>Adam's confidence-scaled sign step, with one optimizer state instead of two</h2>
+  <div class="algs">
+    <div class="alg adam">
+      <div class="t">AdamW with \(\beta_1=\beta_2=\beta\)</div>
+      <ol>
+        <li><span class="m">\(\boldsymbol g_t=\tfrac1B\sum_n \boldsymbol g_t^{(n)}\)</span><span class="cm">batch gradient</span></li>
+        <li class="st"><span class="m">\(\boldsymbol m_t=\beta\,\boldsymbol m_{t-1}+(1-\beta)\,\boldsymbol g_t\)</span><span class="cm"><b>state</b> 1: mean</span></li>
+        <li class="st"><span class="m">\(\boldsymbol v_t=\beta\,\boldsymbol v_{t-1}+(1-\beta)\,\boldsymbol g_t^{2}\)</span><span class="cm"><b>state</b> 2: 2nd moment</span></li>
+        <li><span class="m">\(\boldsymbol\theta_t=\boldsymbol\theta_{t-1}-\eta\,\boldsymbol m_t/\sqrt{\boldsymbol v_t}\)</span><span class="cm">\(\approx\erf(z/\sqrt2)\), <a href="#confidence">block 1</a></span></li>
+      </ol>
+      <div class="foot">smooth the moments, then form the confidence</div>
+    </div>
+    <div class="alg zema">
+      <div class="t">ZEMA (ours)</div>
+      <ol>
+        <li><span class="m">\(\boldsymbol m_t=\tfrac1B\sum_n \boldsymbol g_t^{(n)},\ \ \boldsymbol\sigma_t=\SE\big(\boldsymbol g_t^{(1..B)}\big)\)</span><span class="cm">mean, its std. error</span></li>
+        <li><span class="m">\(\boldsymbol u_t=\erf\big(\boldsymbol z_t/\sqrt2\big),\ \ \boldsymbol z_t=\boldsymbol m_t/\boldsymbol\sigma_t\)</span><span class="cm">confidence \(2\rho_t-1\)</span></li>
+        <li class="st"><span class="m">\(\hat{\boldsymbol u}_t=\beta\,\hat{\boldsymbol u}_{t-1}+(1-\beta)\,\boldsymbol u_t\)</span><span class="cm">the only <b>state</b></span></li>
+        <li><span class="m">\(\boldsymbol\theta_t=\boldsymbol\theta_{t-1}-\eta\,\hat{\boldsymbol u}_t\)</span><span class="cm"></span></li>
+      </ol>
+      <div class="foot">form the confidence from this batch, then smooth it</div>
+    </div>
+  </div>
+  <div class="stats">
+    <div><div class="stat-num">1 vs. 2</div><div class="stat-label">optimizer states per parameter</div></div>
+    <div><div class="stat-num">−0.61</div><div class="stat-label">perplexity vs. AdamW, 160M pretraining</div></div>
+    <div><div class="stat-num">≤&nbsp;0.05</div><div class="stat-label">perplexity gap to AdamW, LoRA fine-tuning</div></div>
+    <div><div class="stat-num">+4.6%</div><div class="stat-label">time per step vs. AdamW</div></div>
+  </div>
+</section>
+
+<details class="abstract">
+  <summary>Abstract</summary>
+  <p>
+    Recent work characterizes the Adam optimizer as sign descent modulated by gradient uncertainty: the update is the
+    sign of the batch gradient, scaled by how strongly the batch supports that sign. We apply this view directly and
+    introduce ZEMA (Z-score Evidence Momentum Adaptation), which measures that support with a per-coordinate
+    \(z\)-score computed from the per-example gradients in the current batch, converts it into a sign probability, and
+    smooths the resulting update with a single exponential moving average. Because the probability is formed before
+    smoothing rather than after, ZEMA keeps one state per parameter instead of Adam's two, at a 4.6% increase in
+    per-step time; the per-example variance it requires can also be estimated from a small fraction of the batch. In
+    fine-tuning and pretraining experiments, ZEMA is competitive with Adam, reduces the variability of the validation
+    loss, and in some settings recovers the sign of the full-dataset gradient more consistently. We close with two
+    directions this opens: extending confidence adaptation beyond the sign geometry, to methods such as Muon, and to
+    differentially private training.
+  </p>
+</details>
+
+<!-- ===================== Part 1: the method ===================== -->
+<div class="part">The method</div>
+
+<section class="block" id="confidence">
+  <h3><span class="num">1</span>Adam is sign descent scaled by confidence</h3>
+  <p>
+    Let \(\rho\) be the probability that a gradient coordinate is positive. The step closest to its sign in mean
+    squared error is \(2\rho-1\) <a href="#ref1">[1]</a>: \(\pm1\) when the sign is certain, \(0\) at a coin flip.
+    If the batch gradient is \(\mathcal N(m,\sigma^2)\), this depends only on the \(z\)-score:
+  </p>
+  \[
+    2\rho-1=\erf\!\Big(\frac{z}{\sqrt2}\Big)
+    \;\approx\; \frac{z}{\sqrt{1+z^2}}
+    = \frac{m}{\sqrt{m^2+\sigma^2}}
+    = \frac{\mathbb E[g]}{\sqrt{\mathbb E[g^2]}},
+    \qquad z=\frac{m}{\sigma}.
+  \]
+  <p>
+    Estimate \(\mathbb E[g]\) and \(\mathbb E[g^2]\) with two EMAs and the right side is Adam with
+    \(\beta_1=\beta_2\), which performs close to the best-tuned Adam <a href="#ref2">[2]</a>.
+    <strong>So Adam needs \(\boldsymbol m\) and \(\boldsymbol\sigma\) only through \(\boldsymbol z\): estimate
+    \(\boldsymbol z\) directly, and keep one number per parameter.</strong>
+  </p>
+  <figure>
+    <img src="assets/figures/links.svg" alt="The step u against the evidence z. Signum steps minus one or plus one whatever the evidence. Adam's form, z over the square root of one plus z squared, and the Gaussian form, erf of z over root two, both rise smoothly from minus one to plus one, and both take small steps when the evidence is weak, between minus one and one.">
+    <figcaption>Three ways to turn the evidence \(z\) into a step. ZEMA-CLT uses the Gaussian \(\erf(z/\sqrt2)\); ZEMA-Adam uses Adam's form \(z/\sqrt{1+z^2}\).</figcaption>
+  </figure>
+</section>
+
+<section class="block" id="evidence">
+  <h3><span class="num">2</span>Read the evidence off a single batch</h3>
+  <p>
+    Adam estimates \(m\) and \(\sigma\) across steps. We estimate both within the current batch, from the per-example
+    gradients \(\boldsymbol g^{(1)},\dots,\boldsymbol g^{(B)}\):
+  </p>
+  \[
+    \boldsymbol m_t=\frac1B\sum_{n}\boldsymbol g_t^{(n)},\qquad
+    \boldsymbol\sigma_t^2=\frac{1}{B(B-1)}\sum_{n}\big(\boldsymbol g_t^{(n)}-\boldsymbol m_t\big)^2 .
+  \]
+  <p>
+    \(\boldsymbol m_t\) is the usual gradient and \(\boldsymbol\sigma_t\) its standard error, so
+    \(\boldsymbol z_t=\boldsymbol m_t/\boldsymbol\sigma_t\) belongs to this batch alone. As \(B\) grows,
+    \(z\propto\sqrt B\) and the step tends to the sign of the full-data gradient.
+  </p>
+  <figure>
+    <img src="assets/figures/evidence.svg" alt="Sixteen simulated per-example gradients of one coordinate, in two rows with the same batch mean of 0.5. In the top row the examples agree, clustered near 0.5: z is 5.7 and ZEMA's step is 1.00. In the bottom row they split between about minus 4 and plus 4: z is 0.8 and ZEMA's step is 0.58.">
+    <figcaption>Simulated batch. Same gradient in both rows, so SGD and Signum step alike; ZEMA steps less where examples disagree.</figcaption>
+  </figure>
+</section>
+
+<section class="block" id="smoothing">
+  <h3><span class="num">3</span>Smooth the belief, not the moments</h3>
+  <p>
+    Adam's EMAs solve a variational problem: fit \(\mathcal N(m,\sigma^2)\) to the new gradient, with a KL penalty to
+    the previous fit <a href="#ref2">[2]</a>. We pose the same problem for the Bernoulli belief about the sign:
+  </p>
+  \[
+    \hat\rho_t=\arg\min_{\hat\rho}\;
+    \KL\big(\Bern(\rho_t)\,\|\,\Bern(\hat\rho)\big)
+    +\lambda\,\KL\big(\Bern(\hat\rho_{t-1})\,\|\,\Bern(\hat\rho)\big).
+  \]
+  <p>
+    The solution is an EMA of probabilities, \(\hat\rho_t=\beta\hat\rho_{t-1}+(1-\beta)\rho_t\) with
+    \(\beta=\frac{\lambda}{1+\lambda}\). Since \(u=2\rho-1\) is affine, we smooth \(u\) directly:
+    \(\hat{\boldsymbol u}\) is the only state. ZEMA-CLT maps \(z\mapsto u\) with \(\erf(z/\sqrt2)\), ZEMA-Adam with
+    \(z/\sqrt{1+z^2}\).
+  </p>
+</section>
+
+<!-- ===================== Part 2: implementation ===================== -->
+<div class="part">Efficient implementation</div>
+
+<section class="block" id="implementation">
+  <h3><span class="num">4</span>Efficient implementation</h3>
+  <p>
+    \(\boldsymbol\sigma_t\) needs the spread across examples, which a normal backward pass sums away. A fused kernel
+    accumulates \(\sum_n\boldsymbol g^{(n)}\) and \(\sum_n(\boldsymbol g^{(n)})^2\) per output tile in registers, never
+    forming the \([B,d_{\text{out}},d_{\text{in}}]\) tensor. The extra all-reduce is pooled within each GPU
+    (<a href="#rank-local">4a</a>) and overlaps the backward pass (<a href="#overlap">4b</a>). 160M setting,
+    4&times;L40S:
+  </p>
+  <div class="stats three">
+    <div><div class="stat-num">1.046<span class="x">×</span></div><div class="stat-label">time per step vs. AdamW (naive implementation: 1.59×)</div></div>
+    <div><div class="stat-num">−1.05 GiB</div><div class="stat-label">peak memory vs. AdamW (21.15 vs. 22.20)</div></div>
+    <div><div class="stat-num">8 of 256</div><div class="stat-label">examples suffice for \(\boldsymbol\sigma_t\) (within seed noise)</div></div>
+  </div>
+</section>
+
+<section class="block impl" id="rank-local">
+  <h3><span class="num">4a</span>Rank-local pooling of the dispersion</h3>
+  <figure class="wide">
+    <div class="fig-scroll"><img src="assets/figures/rank_local.svg" alt="Two panels of the same simulated batch, eight examples on each of four GPUs. Left, exact pooling: every example's deviation is measured from one global mean, and the reduction takes three chained rounds: sum the means, then a max to agree a scale, then sum the dispersion. Right, rank-local pooling: deviations are measured from each GPU's own mean, the small gaps between the GPU means and the global mean are dropped, and the reduction is two independent sums, S1 and S2. Exact pooling has 255 degrees of freedom and a 4.43 percent error in sigma; rank-local pooling has 252 and 4.45 percent."></div>
+    <figcaption>Simulated batch, 4 GPUs × 8 examples; the degrees of freedom and errors are for the paper's 4 × 64.</figcaption>
+  </figure>
+  <p>
+    Examples are shuffled onto GPUs, so the between-GPU part is pure noise. Dropping it and dividing by \(B-W\)
+    instead of \(B-1\) keeps \(\boldsymbol\sigma_t\) unbiased, and the dispersion no longer waits for the global mean.
+  </p>
+  <p class="paper-ref">Derivation, the cancellation bound and when this fails: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.2</a>.</p>
+</section>
+
+<section class="block impl" id="overlap">
+  <h3><span class="num">4b</span>Overlapping the reduction with the backward pass</h3>
+  <figure class="wide">
+    <div class="fig-scroll"><img src="assets/figures/overlap.svg" alt="Timelines of one optimizer step on one GPU, with a GPU lane and a network lane, for three schedules. After micro-batches 1 to 7, the last micro-batch runs forward and then backward from layer 6 down to layer 1. No overlap: S1 and S2 are sent only after the backward pass, and the GPU waits for the whole transfer before the update. Exact pooling with overlap: only round 1, the sum of the means, is sent during the backward pass; the max round and the dispersion sum still follow it, so the GPU still waits. Rank-local pooling with buckets: each pair of layers sends its S1 and S2 as soon as the backward pass has passed it, so only the last bucket is left after the backward pass and the step ends earliest."></div>
+    <figcaption>One optimizer step on one GPU, toy timings. Measured on 4×L40S, overlap saves 59 ms per step (2,247 → 2,188 ms).</figcaption>
+  </figure>
+  <p>
+    A layer's sums are final once the last micro-batch's backward pass has passed it, top layer first. Sending them
+    in buckets as they finish, as DDP does for gradients, hides the transfers behind the rest of the backward pass.
+    This needs rank-local pooling (<a href="#rank-local">4a</a>).
+  </p>
+  <p class="paper-ref">Bucketing conditions and a discarded stale-dispersion variant: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.4</a>.</p>
+</section>
+
+<!-- ===================== Part 3: results ===================== -->
+<div class="part">Results</div>
+
+<section class="block" id="pretraining">
+  <h3><span class="num">5</span>Pretraining: ahead of AdamW at its own rate</h3>
+  <p>
+    160M model, SlimPajama, 3.2B tokens, 3 seeds, as in <a href="#ref2">[2]</a>. AdamW and Signum use the rates of
+    <a href="#ref2">[2]</a>; <strong>ZEMA copies AdamW's, unswept</strong>.
+  </p>
+  <figure>
+    <img src="assets/figures/pretrain_delta.svg" alt="ZEMA-CLT's validation perplexity minus AdamW's against training tokens, from 0.5 to 3.2 billion. The difference starts at about plus 2.4 at 0.5 billion tokens, falls below zero by about 1.1 billion tokens, and stays slightly negative to the end.">
+    <figcaption>ZEMA-CLT minus AdamW, paired by seed, mean of 3 seeds. AdamW leads early (by 21 at 0.26B, not shown); ZEMA leads from about 1.1B tokens and ends 0.61 ahead.</figcaption>
+  </figure>
+  <figure>
+    <img src="assets/figures/pretrain_final.svg" alt="Final validation perplexity with 95 percent intervals. AdamW, two states: 22.79 plus or minus 0.46. ZEMA-CLT: 22.18 plus or minus 0.12. ZEMA-Adam: 22.36 plus or minus 0.22. Signum: 25.25 plus or minus 1.02. RMSProp: 26.71 plus or minus 0.11. Lion: 29.10 plus or minus 1.51. All but AdamW keep one state.">
+    <figcaption>After 3.2B tokens (Lion and RMSProp swept): the only one-state method that gives up nothing.</figcaption>
+  </figure>
+</section>
+
+<section class="block" id="sign">
+  <h3><span class="num">6</span>Sign recovery: better on the output head</h3>
+  <p>
+    Probe (160M, SlimPajama, 3 seeds): shadow AdamW and ZEMA states see the same batches on one trajectory; we score
+    how often each step's sign matches a held-out gradient.
+  </p>
+  <figure>
+    <img src="assets/figures/sign.svg" alt="Sign agreement with a held-out gradient over training steps 48 to 190, for AdamW and ZEMA-CLT, thin lines per seed. On the output head ZEMA sits near 62 percent and AdamW near 52, at every probe. On attention QKV of block 0 the two overlap near 50 to 55 percent.">
+    <figcaption>Thin lines: seeds. Output head: ZEMA ahead by 9.4–11.5 points at every probe. Body QKV: not separable. LoRA adapters: neither beats chance.</figcaption>
+  </figure>
+</section>
+
+<section class="block" id="finetuning">
+  <h3><span class="num">7</span>LoRA fine-tuning: parity</h3>
+  <figure>
+    <img src="assets/figures/finetune.svg" alt="Perplexity differences from AdamW with intervals, for ZEMA-CLT and ZEMA-Adam on E2E NLG and SAMSum, for Llama-3.2-1B, Llama-3.2-3B, Llama-3.1-8B and Qwen3-1.7B. Every difference lies between 0 and 0.05.">
+    <figcaption>Rank-16 LoRA, rate tuned per optimizer, 3 seeds. Gap at most 0.05, at perplexities of 2.9–3.0 (E2E) and 6.6–8.3 (SAMSum).</figcaption>
+  </figure>
+</section>
+
+<div class="insight takeaway">
+  <div class="title">Takeaway &amp; next steps</div>
+  <div class="body">
+    Adam's update uses its two states only through one quantity, the confidence in the sign. Formed from the batch
+    first, it needs one state. Next: confidence for Muon-like methods, and for private training.
+  </div>
+</div>
+
+<!-- ===================== Poster ===================== -->
+<div class="part">Poster</div>
+<section class="block" id="poster">
+  <a class="poster-link" href="assets/poster.pdf">
+    <img src="assets/poster-preview.jpg" width="1200" height="1672" loading="lazy" alt="The OPT 2026 poster: the summary box with the two algorithms and four numbers, then blocks 1 to 4 on the left (the method and its implementation) and blocks 5 to 7 on the right (results).">
+  </a>
+  <p style="text-align:center; margin-top:10px;"><a href="assets/poster.pdf">Download the poster (PDF, 61 × 85 cm)</a></p>
+</section>
+
+<!-- ===================== Citation ===================== -->
+<div class="part">Cite</div>
+<section class="block" id="bibtex">
+  <h3>BibTeX</h3>
+  <div class="bib">
+    <button class="copy" type="button" onclick="copyBib(this)">Copy</button>
+<pre id="bibtex-text">@inproceedings{dadsetan2026zema,
+  title     = {{ZEMA}: Confidence-Calibrated Signed Descent with Only One State},
+  author    = {Dadsetan, Ali and Rosati, Domenic and Rudzicz, Frank},
+  booktitle = {OPT 2026: Optimization for Machine Learning (NeurIPS 2026 Workshop)},
+  year      = {2026},
+  eprint    = {2611.04987},
+  archivePrefix = {arXiv},
+  url       = {https://openreview.net/forum?id=lW3IYfdGWk}
+}</pre>
+  </div>
+</section>
+
+<ol class="refs" aria-label="References">
+  <li id="ref1">Balles &amp; Hennig. <a href="https://arxiv.org/abs/1705.07774">Dissecting Adam: The sign, magnitude and variance of stochastic gradients</a>. <em>ICML</em>, 2018.</li>
+  <li id="ref2">Orvieto &amp; Gower. <a href="https://arxiv.org/abs/2505.21829">In search of Adam's secret sauce</a>. <em>NeurIPS</em>, 2025.</li>
+</ol>
+
+</div>
+
+<footer>
+  Ali Dadsetan, Domenic Rosati &amp; Frank Rudzicz · Dalhousie University &amp; Vector Institute · OPT 2026 (NeurIPS 2026 workshop)
+  <br>
+  <a href="https://openreview.net/forum?id=lW3IYfdGWk">Paper</a>·<a href="https://arxiv.org/abs/2611.04987">arXiv</a>·<a href="https://github.com/alidadsetan/zema">Code</a>·<a href="assets/poster.pdf">Poster</a>·<a href="https://alidadsetan.github.io/">Ali's homepage</a>·<a href="https://domenicrosati.github.io/">Domenic's homepage</a>·<a href="https://web.cs.dal.ca/~rudzicz/">Frank's homepage</a>
+</footer>
+
+<script>
+  function copyBib(btn) {
+    var text = document.getElementById('bibtex-text').textContent;
+    navigator.clipboard.writeText(text).then(function () {
+      btn.textContent = 'Copied';
+      setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
+    });
+  }
+</script>
+</body>
+</html>
