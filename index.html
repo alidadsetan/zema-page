@@ -13,7 +13,7 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&family=Raleway:wght@600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&family=Raleway:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
@@ -128,15 +128,152 @@
   figure { margin: 22px auto; max-width: 780px; }
   figure img { width: 100%; height: auto; display: block; }
   figcaption { font-size: .9rem; color: var(--ink-2); margin-top: 8px; line-height: 1.45; }
-  figure.wide { max-width: 872px; }
-  .fig-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
-  /* the two implementation details: picture first, two sentences, then a pointer to the paper */
+  /* ---------- appendix: interactive figures, in the style of the fast-path explainer (Zema_opt) ----------
+     Colour carries meaning: blue = the mean / gradient (AdamW reduces it too), magenta = the dispersion
+     (ZEMA's extra statistic), teal = the network, red = time or traffic to avoid, green = the update. */
+  :root {
+    --surface: #fff; --sunk: #eef0f3; --muted: #5a5a5a; --bench-rule: #d6dce5;
+    --mean: #0077bb; --disp: #ee3377; --net: #009988; --warn: #cc3311; --ok: #228833; --bwd: #8a8a8a;
+    --f-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --f-demo: "IBM Plex Sans", "Lato", -apple-system, "Segoe UI", sans-serif;
+  }
+  .appx-intro { color: var(--ink-2); font-size: .95rem; margin: 14px 0 0; }
   section.impl { margin-top: 40px; }
   section.impl h3 { font-size: 1.3rem; }
-  section.impl .num { font-size: .95rem; }
+  .take { font-size: 1.06rem; border-left: 3px solid var(--ink); padding-left: 14px; }
   .paper-ref { font-size: .92rem; color: var(--ink-2); }
   .paper-ref a { font-weight: 700; color: var(--ink); }
+  .small { font-size: .88rem; } .muted { color: var(--muted); } .mono { font-family: var(--f-mono); }
+  .c-warn { color: var(--warn); } .c-net { color: var(--net); }
+  .bench { background: var(--surface); border: 1px solid var(--bench-rule); border-radius: 10px; padding: 18px; margin: 18px 0;
+           display: flex; flex-direction: column; gap: 14px; min-width: 0; font: 16px/1.5 var(--f-demo); }
+  section.block .bench p { margin: 0; }
+  .bench-title { font-family: var(--f-mono); font-size: .76rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+  .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .wide-svg { display: block; width: 100%; min-width: 560px; height: auto; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .84rem; color: var(--muted); }
+  .legend > span { display: inline-flex; align-items: center; gap: 7px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
+  .sw.mean { background: var(--mean); } .sw.disp { background: var(--disp); } .sw.net { background: var(--net); }
+  .sw.warn { background: color-mix(in srgb, var(--warn) 30%, var(--surface)); } .sw.gap { background: #bbb; }
+  .sw.dot { background: #777; border-radius: 50%; } .sw.act { background: color-mix(in srgb, var(--ink) 40%, var(--surface)); }
+  .sw.disp-t { background: color-mix(in srgb, var(--disp) 55%, transparent); } .sw.line { border: 1.5px solid var(--ink); }
+  .sw.fwd { background: #dcdcdc; } .sw.bwd { background: var(--bwd); } .sw.upd { background: color-mix(in srgb, var(--ok) 50%, var(--surface)); }
+  /* controls */
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--bench-rule); border-radius: 8px; overflow: hidden; }
+  .seg button { font: 500 .86rem var(--f-demo); padding: 8px 12px; border: 0; border-right: 1px solid var(--bench-rule); background: var(--surface); color: var(--ink); cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button { flex: 1 1 auto; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .cbtn { font: 600 .86rem var(--f-demo); padding: 8px 14px; border-radius: 8px; border: 1px solid var(--bench-rule); background: var(--surface); color: var(--ink); cursor: pointer; }
+  .cbtn:hover { border-color: var(--ink); }
+  .cbtn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .cbtn.primary:hover { background: var(--warm); border-color: var(--warm); color: var(--ink); }
+  .cbtn:disabled { opacity: .45; cursor: default; }
+  .sliders { display: flex; flex-wrap: wrap; gap: 16px 24px; }
+  label.slider { display: flex; flex-direction: column; gap: 4px; font-size: .86rem; color: var(--muted); min-width: 200px; flex: 1; }
+  label.slider b { color: var(--ink); font-family: var(--f-mono); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--net); }
+  /* flows and readouts */
+  .flows { display: flex; flex-direction: column; gap: 8px; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; opacity: .35; transition: opacity .4s; }
+  .flow.on { opacity: 1; }
+  .flab { font-family: var(--f-mono); font-size: .76rem; color: var(--muted); width: 6.5em; }
+  .box { border: 1px solid var(--bench-rule); border-radius: 7px; padding: 5px 11px; font-size: .88rem; background: var(--surface); line-height: 1.35; }
+  .box.mean { border-color: var(--mean); background: color-mix(in srgb, var(--mean) 10%, var(--surface)); }
+  .box.disp { border-color: var(--disp); background: color-mix(in srgb, var(--disp) 11%, var(--surface)); }
+  .box.net { border-color: var(--net); background: color-mix(in srgb, var(--net) 10%, var(--surface)); }
+  .arrow { color: var(--muted); font-family: var(--f-mono); font-size: .82rem; }
+  .bench sub { font-size: .74em; line-height: 0; position: relative; bottom: -.28em; vertical-align: baseline; }
+  .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+  .readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .ro { display: flex; flex-direction: column; gap: 2px; }
+  .ro > span { font-size: .78rem; color: var(--muted); line-height: 1.3; }
+  .ro b { font-family: var(--f-mono); font-size: 1.15rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+  /* the two-GPU step model */
+  .meters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .meter { background: var(--sunk); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+  .meter b { font-family: var(--f-mono); font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+  .meter span { font-size: .76rem; color: var(--muted); line-height: 1.3; }
+  .meter.bad b { color: var(--warn); }
+  .narr { min-height: 3.2em; font-size: .93rem; background: var(--sunk); border-radius: 8px; padding: 10px 12px; }
+  .gantt svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  .mini { display: flex; flex-direction: column; gap: 8px; }
+  .mrow { display: grid; grid-template-columns: 15em minmax(0, 1fr) 12.5em; gap: 10px; align-items: center; font-size: .86rem; }
+  .mrow .tr { height: 14px; background: var(--sunk); border-radius: 3px; position: relative; overflow: hidden; }
+  .mrow .tr i { position: absolute; inset: 0 auto 0 0; background: var(--muted); border-radius: 3px; }
+  .mrow .tr i.x { background: var(--warn); left: auto; }
+  .mrow.on { font-weight: 700; }
+  .mrow .v { font-family: var(--f-mono); font-variant-numeric: tabular-nums; text-align: right; font-size: .8rem; }
+  .gpus { display: grid; grid-template-columns: minmax(0, 1fr) 160px minmax(0, 1fr); gap: 12px; align-items: stretch; }
+  .gpu { border: 1px solid var(--bench-rule); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .gpu-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .gpu-h b { font-family: "Raleway", sans-serif; font-size: 1rem; }
+  .gpu-h span { font-size: .74rem; color: var(--muted); }
+  .gnow { font-size: .8rem; padding: 5px 8px; border-radius: 6px; background: var(--sunk); line-height: 1.35; }
+  .gnow.bwd { background: color-mix(in srgb, var(--bwd) 25%, var(--surface)); }
+  .gnow.idle { background: color-mix(in srgb, var(--warn) 15%, var(--surface)); color: var(--warn); font-weight: 700; }
+  .gnow.upd { background: color-mix(in srgb, var(--ok) 20%, var(--surface)); }
+  .lr { display: grid; grid-template-columns: 2em 2.4em minmax(0, 1fr) minmax(0, 1fr) minmax(0, 8.6em); gap: 6px; align-items: center; padding: 3px 5px; border-radius: 5px; }
+  .gpu.compact .lr { grid-template-columns: 2em 2.4em minmax(0, 1fr) minmax(0, 1fr); }
+  .lr.hd { font-size: .66rem; color: var(--muted); font-family: var(--f-mono); padding-block: 0; }
+  .lr.runf { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+  .lr.runb { background: color-mix(in srgb, var(--bwd) 25%, transparent); }
+  .lr .nm { font-family: var(--f-mono); font-size: .78rem; font-weight: 600; }
+  .act { height: 16px; border-radius: 3px; border: 1px dashed var(--bench-rule); }
+  .act.held { background: color-mix(in srgb, var(--ink) 40%, var(--surface)); border: 1px solid transparent; }
+  .sbx { display: flex; gap: 2px; height: 18px; padding: 2px; border-radius: 4px; border: 1.5px solid transparent; position: relative; }
+  .sbx i { flex: 1; border-radius: 2px; background: var(--sunk); }
+  .sbx.m i.f { background: var(--mean); } .sbx.d i.f { background: var(--disp); }
+  .sbx.final { border-color: var(--ink); }
+  .sbx.send, .sbx.done { border-color: var(--net); }
+  .sbx.send i.f { background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--surface) 60%, transparent) 4px 8px); background-size: 22px 22px; animation: stripes .6s linear infinite; }
+  .sbx.done::after { content: "Σ"; position: absolute; right: -2px; top: -10px; font: 600 .7rem var(--f-mono); color: var(--net); background: var(--surface); padding: 0 2px; border-radius: 3px; line-height: 1.2; }
+  @keyframes stripes { to { background-position: 22px 0; } }
+  .lst { font-size: .7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ustate { display: flex; align-items: center; gap: 8px; font-size: .74rem; color: var(--muted); border-top: 1px solid var(--bench-rule); padding-top: 7px; }
+  .ustate i { flex: 1; height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--ok) 30%, var(--sunk)); }
+  .ustate.hot { color: var(--ok); font-weight: 700; }
+  .ustate.hot i { background: var(--ok); }
+  .netch { border: 1.5px solid var(--net); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--net) 6%, var(--surface)); min-width: 0; }
+  .netch .nh { font-family: "Raleway", sans-serif; font-weight: 700; color: var(--net); }
+  .wire { height: 8px; border-radius: 4px; background: var(--sunk); position: relative; overflow: hidden; }
+  .wire.on::before { content: ""; position: absolute; top: 0; bottom: 0; left: -14px; right: -14px; background: repeating-linear-gradient(90deg, var(--net) 0 7px, transparent 7px 14px); animation: flowr .7s linear infinite; }
+  .wire.rev.on::before { animation-name: flowl; }
+  @keyframes flowr { from { transform: translateX(0); } to { transform: translateX(14px); } }
+  @keyframes flowl { from { transform: translateX(0); } to { transform: translateX(-14px); } }
+  .wlab { display: flex; justify-content: space-between; font-family: var(--f-mono); font-size: .66rem; color: var(--muted); }
+  .xf { display: flex; flex-direction: column; gap: 5px; font-size: .78rem; line-height: 1.35; }
+  .xf b { font-family: var(--f-mono); font-size: .86rem; }
+  .pbar { height: 8px; border-radius: 4px; background: var(--sunk); overflow: hidden; }
+  .pbar i { display: block; height: 100%; background: var(--net); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { font-family: var(--f-mono); font-size: .68rem; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--bench-rule); }
+  .chip.m { border-color: var(--mean); color: var(--mean); } .chip.d { border-color: var(--disp); color: var(--disp); } .chip.n { border-color: var(--net); color: var(--net); }
+  /* svg fills and strokes */
+  .bench svg text { font-family: var(--f-demo); }
+  .f-ink { fill: var(--ink); } .f-muted { fill: var(--muted); } .f-mean { fill: var(--mean); } .f-disp { fill: var(--disp); } .f-net { fill: var(--net); }
+  .f-warn { fill: var(--warn); } .f-surface { fill: var(--surface); } .f-sunk { fill: var(--sunk); } .f-dot { fill: #777; } .f-gap { fill: #bbb; }
+  .f-warn-t { fill: color-mix(in srgb, var(--warn) 14%, transparent); } .f-disp-t { fill: color-mix(in srgb, var(--disp) 55%, transparent); }
+  .f-fwd { fill: #dcdcdc; } .f-bwd { fill: var(--bwd); } .f-upd { fill: color-mix(in srgb, var(--ok) 50%, var(--surface)); }
+  .f-act { fill: color-mix(in srgb, var(--ink) 28%, transparent); }
+  .s-ink { stroke: var(--ink); } .s-muted { stroke: var(--muted); } .s-rule { stroke: var(--bench-rule); } .s-mean { stroke: var(--mean); }
+  .s-disp { stroke: var(--disp); } .s-surface { stroke: var(--surface); }
+  @media (min-width: 1100px) { .bench.bleed { margin-left: -48px; margin-right: -48px; } }
+  @media (max-width: 900px) { .gpus { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 560px) {
+    .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mrow { grid-template-columns: minmax(0, 1fr) 9em; } .mrow .tr { grid-column: 1 / -1; grid-row: 2; }
+    .bench { padding: 14px 12px; }
+    .wide-svg { min-width: 0; }
+    #pool-svg .axl { font-size: 24px; } #pool-svg .lbl { display: none; }
+    #pool-svg .s-disp { stroke-width: 4; } #pool-svg .s-mean { stroke-width: 6; } #pool-svg circle { r: 7px; }
+    #histsvg .tkl, #histsvg .axl { font-size: 21px; } #histsvg .minor { display: none; }
+    .flab { width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bench * { transition: none !important; animation: none !important; } }
 
   .insight { border: 1.5px solid var(--grey); border-radius: 8px; background: var(--warm-tint); margin: 18px 0; overflow: hidden; }
   .insight .title { background: var(--grey); color: var(--ink); font-weight: 700; padding: 6px 16px; font-size: .95rem; }
@@ -175,8 +312,6 @@
     .alg .cm { max-width: none; }
   }
   @media (max-width: 760px) {
-    .fig-scroll img { min-width: 660px; }
-    .fig-scroll + figcaption::before { content: "Scroll sideways to see the whole figure. "; font-style: italic; }
   }
   @media (max-width: 640px) {
     body { font-size: 17px; }
@@ -346,17 +481,14 @@
   </p>
 </section>
 
-<!-- ===================== Part 2: implementation ===================== -->
-<div class="part">Efficient implementation</div>
-
 <section class="block" id="implementation">
   <h3><span class="num">4</span>Efficient implementation</h3>
   <p>
     \(\boldsymbol\sigma_t\) needs the spread across examples, which a normal backward pass sums away. A fused kernel
     accumulates \(\sum_n\boldsymbol g^{(n)}\) and \(\sum_n(\boldsymbol g^{(n)})^2\) per output tile in registers, never
     forming the \([B,d_{\text{out}},d_{\text{in}}]\) tensor. The extra all-reduce is pooled within each GPU
-    (<a href="#rank-local">4a</a>) and overlaps the backward pass (<a href="#overlap">4b</a>). 160M setting,
-    4&times;L40S:
+    (<a href="#rank-local">Appendix A</a>) and overlaps the backward pass (<a href="#overlap">Appendix B</a>). 160M
+    setting, 4&times;L40S:
   </p>
   <div class="stats three">
     <div><div class="stat-num">1.046<span class="x">×</span></div><div class="stat-label">time per step vs. AdamW (naive implementation: 1.59×)</div></div>
@@ -365,34 +497,7 @@
   </div>
 </section>
 
-<section class="block impl" id="rank-local">
-  <h3><span class="num">4a</span>Rank-local pooling of the dispersion</h3>
-  <figure class="wide">
-    <div class="fig-scroll"><img src="assets/figures/rank_local.svg" alt="Two panels of the same simulated batch, eight examples on each of four GPUs. Left, exact pooling: every example's deviation is measured from one global mean, and the reduction takes three chained rounds: sum the means, then a max to agree a scale, then sum the dispersion. Right, rank-local pooling: deviations are measured from each GPU's own mean, the small gaps between the GPU means and the global mean are dropped, and the reduction is two independent sums, S1 and S2. Exact pooling has 255 degrees of freedom and a 4.43 percent error in sigma; rank-local pooling has 252 and 4.45 percent."></div>
-    <figcaption>Simulated batch, 4 GPUs × 8 examples; the degrees of freedom and errors are for the paper's 4 × 64.</figcaption>
-  </figure>
-  <p>
-    Examples are shuffled onto GPUs, so the between-GPU part is pure noise. Dropping it and dividing by \(B-W\)
-    instead of \(B-1\) keeps \(\boldsymbol\sigma_t\) unbiased, and the dispersion no longer waits for the global mean.
-  </p>
-  <p class="paper-ref">Derivation, the cancellation bound and when this fails: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.2</a>.</p>
-</section>
-
-<section class="block impl" id="overlap">
-  <h3><span class="num">4b</span>Overlapping the reduction with the backward pass</h3>
-  <figure class="wide">
-    <div class="fig-scroll"><img src="assets/figures/overlap.svg" alt="Timelines of one optimizer step on one GPU, with a GPU lane and a network lane, for three schedules. After micro-batches 1 to 7, the last micro-batch runs forward and then backward from layer 6 down to layer 1. No overlap: S1 and S2 are sent only after the backward pass, and the GPU waits for the whole transfer before the update. Exact pooling with overlap: only round 1, the sum of the means, is sent during the backward pass; the max round and the dispersion sum still follow it, so the GPU still waits. Rank-local pooling with buckets: each pair of layers sends its S1 and S2 as soon as the backward pass has passed it, so only the last bucket is left after the backward pass and the step ends earliest."></div>
-    <figcaption>One optimizer step on one GPU, toy timings. Measured on 4×L40S, overlap saves 59 ms per step (2,247 → 2,188 ms).</figcaption>
-  </figure>
-  <p>
-    A layer's sums are final once the last micro-batch's backward pass has passed it, top layer first. Sending them
-    in buckets as they finish, as DDP does for gradients, hides the transfers behind the rest of the backward pass.
-    This needs rank-local pooling (<a href="#rank-local">4a</a>).
-  </p>
-  <p class="paper-ref">Bucketing conditions and a discarded stale-dispersion variant: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.4</a>.</p>
-</section>
-
-<!-- ===================== Part 3: results ===================== -->
+<!-- ===================== Part 2: results ===================== -->
 <div class="part">Results</div>
 
 <section class="block" id="pretraining">
@@ -471,6 +576,108 @@
   <li id="ref2">Orvieto &amp; Gower. <a href="https://arxiv.org/abs/2505.21829">In search of Adam's secret sauce</a>. <em>NeurIPS</em>, 2025.</li>
 </ol>
 
+<!-- ===================== Appendix: efficient implementation (interactive) ===================== -->
+<div class="part" id="appendix">Appendix · Efficient implementation</div>
+<p class="appx-intro">Two of the changes behind block 4's 1.046×, drawn out. Timings in the demos are illustrative; measured numbers and the full treatment are in <a href="https://arxiv.org/abs/2611.04987">Appendix E of the paper</a>.</p>
+
+<section class="block impl" id="rank-local">
+  <h3><span class="num">A</span>Rank-local pooling of the dispersion</h3>
+  <p class="take">Measure the spread inside each GPU's slice of the batch and drop the part between GPUs. \(\boldsymbol\sigma_t\) stays unbiased, and the collectives no longer depend on each other.</p>
+
+  <div class="bench">
+    <div class="bench-title">One coordinate · 4 GPUs × 8 examples</div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Pooling">
+        <button data-pool="exact" aria-pressed="true">Exact pooling</button>
+        <button data-pool="local" aria-pressed="false">Rank-local pooling (ours)</button>
+      </div>
+    </div>
+    <div class="scroll-x"><svg id="pool-svg" class="wide-svg" viewBox="0 0 680 248" role="img" aria-label="Per-example gradients of one coordinate on four GPUs, with each example's deviation from the mean it is measured against. Exact pooling measures every deviation from the global mean. Rank-local pooling measures it from each GPU's own mean, and drops the small gaps between those means and the global mean."></svg></div>
+    <div class="legend">
+      <span><i class="sw dot"></i>one example</span>
+      <span><i class="sw mean"></i>mean the spread is measured around</span>
+      <span><i class="sw disp"></i>deviation, summed into \(M_2\)</span>
+      <span><i class="sw gap"></i>between-GPU part, dropped</span>
+    </div>
+    <div class="flows">
+      <div class="flow" data-flow="exact"><span class="flab">exact</span><span class="box mean">SUM means</span><span class="arrow">→ wait →</span><span class="box net">MAX scale</span><span class="arrow">→ wait →</span><span class="box disp">SUM M<sub>2</sub></span></div>
+      <div class="flow" data-flow="local"><span class="flab">rank-local</span><span class="box mean">SUM S<sub>1</sub></span><span class="arrow">+ no wait +</span><span class="box disp">SUM S<sub>2</sub></span><span class="small muted">then \(M_2 = S_2 - S_1^2\,W/B\) on each GPU</span></div>
+    </div>
+    <div class="readouts">
+      <div class="ro"><span>spread measured around</span><b id="pool-ref">the global mean</b></div>
+      <div class="ro"><span>collectives per step</span><b id="pool-rounds">3, each waits</b></div>
+      <div class="ro"><span>degrees of freedom, B = 256</span><b id="pool-nu">255</b></div>
+      <div class="ro"><span>relative error of σ</span><b id="pool-err">4.43%</b></div>
+    </div>
+  </div>
+
+  <div class="bench">
+    <div class="bench-title">Simulation · 1,200 batches of 256 examples on 4 GPUs</div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="How examples reach GPUs">
+        <button data-sim="iid" aria-pressed="true">Shuffle, then slice (as in the paper)</button>
+        <button data-sim="shard" aria-pressed="false">Each GPU owns a shard</button>
+      </div>
+      <button class="cbtn" id="sim-run" type="button">Re-run</button>
+    </div>
+    <div class="scroll-x"><svg id="histsvg" class="wide-svg" viewBox="0 0 660 236" role="img" aria-label="Histograms of the estimated sigma divided by the true sigma, for exact and rank-local pooling."></svg></div>
+    <div class="legend"><span><i class="sw disp-t"></i>rank-local estimate</span><span><i class="sw line"></i>exact estimate (outline)</span></div>
+    <p class="small" id="sim-text" aria-live="polite"></p>
+  </div>
+  <p class="paper-ref">Derivation, the cancellation bound and when this fails: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.2</a>.</p>
+</section>
+
+<section class="block impl" id="overlap">
+  <h3><span class="num">B</span>Overlapping the reduction with the backward pass</h3>
+  <p class="take">A layer's sums are final once the last micro-batch's backward pass has passed it, top layer first. Send them in buckets while the layers below still compute: the same bytes move, only earlier. This needs rank-local pooling (<a href="#rank-local">A</a>).</p>
+
+  <div class="bench bleed" id="ovbench">
+    <div class="bench-title">One optimizer step on two GPUs · 6 layers, 3 micro-batches · toy timings</div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Schedule">
+        <button data-om="after" aria-pressed="false">No overlap</button>
+        <button data-om="bucket" aria-pressed="true">Bucketed overlap (rank-local)</button>
+        <button data-om="exact" aria-pressed="false">Exact pooling: only round 1 overlaps</button>
+      </div>
+    </div>
+    <div class="controls">
+      <button class="cbtn primary" id="o-step" type="button">Step</button>
+      <button class="cbtn" id="o-play" type="button">Play</button>
+      <button class="cbtn" id="o-last" type="button">Skip to last micro-batch</button>
+      <button class="cbtn" id="o-reset" type="button">Reset</button>
+    </div>
+    <div class="gpus">
+      <div class="gpu" id="o-gpu0"></div>
+      <div class="netch" id="o-net"></div>
+      <div class="gpu compact" id="o-gpu1"></div>
+    </div>
+    <div class="legend">
+      <span><i class="sw act"></i>activations kept for backward</span>
+      <span><i class="sw mean"></i><span>S<sub>1</sub> buffer</span></span>
+      <span><i class="sw disp"></i><span>S<sub>2</sub> buffer</span></span>
+      <span>segments = micro-batches added</span>
+      <span><b class="mono">▢</b> black outline = final</span>
+      <span><b class="mono c-net">▢</b> teal outline = on the network · Σ = summed over GPUs</span>
+    </div>
+    <div class="narr" id="o-narr" aria-live="polite"></div>
+    <div class="meters">
+      <div class="meter"><b id="om-t">0.0</b><span>time (toy units)</span></div>
+      <div class="meter"><b id="om-a">0</b><span>layers with activations in memory</span></div>
+      <div class="meter"><b id="om-n">0.0</b><span>network busy so far</span></div>
+      <div class="meter" id="om-iw"><b id="om-i">0.0</b><span>GPU idle, waiting for the network</span></div>
+    </div>
+    <div class="scroll-x gantt"><svg id="o-svg" viewBox="0 0 960 236" role="img" aria-label="Timeline of compute, network and activation memory for one step"></svg></div>
+    <div class="legend"><span><i class="sw fwd"></i>forward</span><span><i class="sw bwd"></i>backward with fused kernel</span><span><i class="sw upd"></i>update</span><span><i class="sw mean"></i><span>S<sub>1</sub> transfer</span></span><span><i class="sw disp"></i><span>S<sub>2</sub> transfer</span></span><span><i class="sw net"></i>MAX round</span><span><i class="sw warn"></i>GPU idle: network still busy</span></div>
+    <div class="sliders">
+      <label class="slider">layers per bucket <b id="o-bv">2</b><input type="range" id="o-b" min="1" max="6" step="1" value="2"></label>
+      <label class="slider"><span>time to send one layer's S<sub>1</sub> + S<sub>2</sub></span> <b id="o-kv">0.6× its backward</b><input type="range" id="o-k" min="4" max="30" step="1" value="12"></label>
+    </div>
+    <div class="mini" id="o-mini"></div>
+    <p class="small muted">Forward takes 1 unit per layer and backward 2; every collective also pays a fixed launch cost. The paper runs 8 micro-batches per step. Measured on 4×L40S, overlap saves 59 ms per step (2,247 → 2,188 ms).</p>
+  </div>
+  <p class="paper-ref">Bucketing conditions and a discarded stale-dispersion variant: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.4</a>.</p>
+</section>
+
 </div>
 
 <footer>
@@ -479,6 +686,7 @@
   <a href="https://openreview.net/forum?id=lW3IYfdGWk">Paper</a>·<a href="https://arxiv.org/abs/2611.04987">arXiv</a>·<a href="https://github.com/alidadsetan/zema">Code</a>·<a href="assets/poster.pdf">Poster</a>·<a href="https://alidadsetan.github.io/">Ali's homepage</a>·<a href="https://domenicrosati.github.io/">Domenic's homepage</a>·<a href="https://web.cs.dal.ca/~rudzicz/">Frank's homepage</a>
 </footer>
 
+<script defer src="assets/demos.js"></script>
 <script>
   function copyBib(btn) {
     var text = document.getElementById('bibtex-text').textContent;
