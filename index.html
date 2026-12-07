@@ -172,10 +172,6 @@
   .cbtn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
   .cbtn.primary:hover { background: var(--warm); border-color: var(--warm); color: var(--ink); }
   .cbtn:disabled { opacity: .45; cursor: default; }
-  .sliders { display: flex; flex-wrap: wrap; gap: 16px 24px; }
-  label.slider { display: flex; flex-direction: column; gap: 4px; font-size: .86rem; color: var(--muted); min-width: 200px; flex: 1; }
-  label.slider b { color: var(--ink); font-family: var(--f-mono); font-weight: 600; }
-  input[type=range] { width: 100%; accent-color: var(--net); }
   /* flows and readouts */
   .flows { display: flex; flex-direction: column; gap: 8px; }
   .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; opacity: .35; transition: opacity .4s; }
@@ -629,21 +625,19 @@
 
 <section class="block impl" id="overlap">
   <h3><span class="num">B</span>Overlapping the reduction with the backward pass</h3>
-  <p class="take">A layer's sums are final once the last micro-batch's backward pass has passed it, top layer first. Send them in buckets while the layers below still compute: the same bytes move, only earlier. This needs rank-local pooling (<a href="#rank-local">A</a>).</p>
+  <p class="take">A layer's \(S_1\) and \(S_2\) are final as soon as the backward pass has computed it, top layer first. Send them in buckets while the layers below still compute: the same bytes move, only earlier. Sending both at once needs rank-local pooling (<a href="#rank-local">A</a>).</p>
 
   <div class="bench bleed" id="ovbench">
-    <div class="bench-title">One optimizer step on two GPUs · 6 layers, 3 micro-batches · toy timings</div>
+    <div class="bench-title">One optimizer step on two GPUs · 6 layers, 1 micro-batch · toy timings</div>
     <div class="controls">
       <div class="seg" role="group" aria-label="Schedule">
-        <button data-om="after" aria-pressed="false">No overlap</button>
-        <button data-om="bucket" aria-pressed="true">Bucketed overlap (rank-local)</button>
-        <button data-om="exact" aria-pressed="false">Exact pooling: only round 1 overlaps</button>
+        <button data-om="after" aria-pressed="false">No overlap: reduce after backward</button>
+        <button data-om="bucket" aria-pressed="true">Bucketed overlap</button>
       </div>
     </div>
     <div class="controls">
       <button class="cbtn primary" id="o-step" type="button">Step</button>
       <button class="cbtn" id="o-play" type="button">Play</button>
-      <button class="cbtn" id="o-last" type="button">Skip to last micro-batch</button>
       <button class="cbtn" id="o-reset" type="button">Reset</button>
     </div>
     <div class="gpus">
@@ -655,7 +649,6 @@
       <span><i class="sw act"></i>activations kept for backward</span>
       <span><i class="sw mean"></i><span>S<sub>1</sub> buffer</span></span>
       <span><i class="sw disp"></i><span>S<sub>2</sub> buffer</span></span>
-      <span>segments = micro-batches added</span>
       <span><b class="mono">▢</b> black outline = final</span>
       <span><b class="mono c-net">▢</b> teal outline = on the network · Σ = summed over GPUs</span>
     </div>
@@ -667,15 +660,11 @@
       <div class="meter" id="om-iw"><b id="om-i">0.0</b><span>GPU idle, waiting for the network</span></div>
     </div>
     <div class="scroll-x gantt"><svg id="o-svg" viewBox="0 0 960 236" role="img" aria-label="Timeline of compute, network and activation memory for one step"></svg></div>
-    <div class="legend"><span><i class="sw fwd"></i>forward</span><span><i class="sw bwd"></i>backward with fused kernel</span><span><i class="sw upd"></i>update</span><span><i class="sw mean"></i><span>S<sub>1</sub> transfer</span></span><span><i class="sw disp"></i><span>S<sub>2</sub> transfer</span></span><span><i class="sw net"></i>MAX round</span><span><i class="sw warn"></i>GPU idle: network still busy</span></div>
-    <div class="sliders">
-      <label class="slider">layers per bucket <b id="o-bv">2</b><input type="range" id="o-b" min="1" max="6" step="1" value="2"></label>
-      <label class="slider"><span>time to send one layer's S<sub>1</sub> + S<sub>2</sub></span> <b id="o-kv">0.6× its backward</b><input type="range" id="o-k" min="4" max="30" step="1" value="12"></label>
-    </div>
+    <div class="legend"><span><i class="sw fwd"></i>forward</span><span><i class="sw bwd"></i>backward with fused kernel</span><span><i class="sw upd"></i>update</span><span><i class="sw mean"></i><span>S<sub>1</sub> transfer</span></span><span><i class="sw disp"></i><span>S<sub>2</sub> transfer</span></span><span><i class="sw warn"></i>GPU idle: network still busy</span></div>
     <div class="mini" id="o-mini"></div>
-    <p class="small muted">Forward takes 1 unit per layer and backward 2; every collective also pays a fixed launch cost. The paper runs 8 micro-batches per step. Measured on 4×L40S, overlap saves 59 ms per step (2,247 → 2,188 ms).</p>
+    <p class="small muted">Forward takes 1 unit per layer and backward 2, with buckets of two layers; both schedules move the same bytes. The paper accumulates 8 micro-batches per step, so the statistics become final only during the last one's backward pass. Measured on 4×L40S, overlap saves 59 ms per step (2,247 → 2,188 ms).</p>
   </div>
-  <p class="paper-ref">Bucketing conditions and a discarded stale-dispersion variant: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.4</a>.</p>
+  <p class="paper-ref">Gradient accumulation, bucketing conditions and a discarded stale-dispersion variant: <a href="https://arxiv.org/abs/2611.04987">paper, Appendix E.4</a>.</p>
 </section>
 
 </div>

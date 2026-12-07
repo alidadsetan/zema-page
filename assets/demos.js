@@ -134,136 +134,96 @@ function segGroup(selector, attr, onPick){
   runSim();
 })();
 
-/* ---------------- B. one optimizer step on two GPUs ---------------- */
+/* ---------------- B. one optimizer step on two GPUs, one micro-batch ---------------- */
 (function overlapDemo(){
   if (!$('#o-svg')) return;
-  const P = 'o', MB = 3, OMODES = ['after','bucket','exact'];
-  const NL = 6, TF = 1, TB = 2, TU = 1.5, LAT = 0.4, RATE = 4, EPS = 1e-9;
+  const P = 'o', OMODES = ['after','bucket'];
+  // toy timings: forward 1 per layer, backward 2, buckets of G layers, K to send one layer's S1+S2, LAT per collective
+  const NL = 6, TF = 1, TB = 2, TU = 1.5, LAT = 0.4, G = 2, K = 1.2, RATE = 4, EPS = 1e-9;
   const isDone = (o,t) => o.e <= t + EPS, isRun = (o,t) => o.s <= t + EPS && t + EPS < o.e;
-  const ov = {mode:'bucket', g:2, k:1.2, t:0, S:null, all:null, raf:null, X:null, sig0:'', sig1:''};
+  const ov = {mode:'bucket', t:0, S:null, all:null, raf:null, X:null, sig0:'', sig1:''};
   const q$ = (s) => document.querySelector(s);
-  function osched(mode, g, k){
+  const S1 = 'S<sub>1</sub>', S2 = 'S<sub>2</sub>';
+  function osched(mode){
     const comp = [], F = {}, B = {}; let t = 0;
-    for (let i=1;i<=NL;i++){ F[i] = {}; B[i] = {}; }
-    for (let m=1;m<=MB;m++){
-      for (let i=1;i<=NL;i++){ const o = {k:'F', i, m, s:t, e:t+TF}; comp.push(o); F[i][m] = o; t += TF; }
-      for (let i=NL;i>=1;i--){ const o = {k:'B', i, m, s:t, e:t+TB}; comp.push(o); B[i][m] = o; t += TB; }
-    }
+    for (let i=1;i<=NL;i++){ const o = {k:'F', i, s:t, e:t+TF}; comp.push(o); F[i] = o; t += TF; }
+    for (let i=NL;i>=1;i--){ const o = {k:'B', i, s:t, e:t+TB}; comp.push(o); B[i] = o; t += TB; }
     const compEnd = t, buckets = [];
-    for (let i=NL;i>=1;i-=g){ const ls = []; for (let j=i; j>i-g && j>=1; j--) ls.push(j); buckets.push({ls, ready:B[ls[ls.length-1]][MB].e, lab: ls.length === 1 ? 'L'+ls[0] : 'L'+ls[0]+'–L'+ls[ls.length-1]}); }
+    for (let i=NL;i>=1;i-=G){ const ls = []; for (let j=i; j>i-G && j>=1; j--) ls.push(j); buckets.push({ls, ready:B[ls[ls.length-1]].e, lab: ls.length === 1 ? 'L'+ls[0] : 'L'+ls[0]+'–L'+ls[ls.length-1]}); }
     const net = []; let n = mode === 'after' ? compEnd : 0;
-    if (mode === 'exact'){
-      for (const b of buckets){ const s = Math.max(b.ready, n), d = LAT + b.ls.length*k/2; net.push({k:'mean', b, s, e:s+d}); n = s+d; }
-      n = Math.max(n, compEnd);
-      for (const b of buckets){ net.push({k:'max', b, s:n, e:n+LAT}); n += LAT; }
-      for (const b of buckets){ const d = LAT + b.ls.length*k/2; net.push({k:'disp', b, s:n, e:n+d}); n += d; }
-    } else {
-      for (const b of buckets){ const s = Math.max(b.ready, n), d = LAT + b.ls.length*k; net.push({k:'both', b, s, e:s+d}); n = s+d; }
-    }
+    for (const b of buckets){ const s = Math.max(b.ready, n), d = LAT + b.ls.length*K; net.push({b, s, e:s+d}); n = s+d; }
     const uS = Math.max(compEnd, n), U = {k:'U', s:uS, e:uS+TU};
     return {mode, comp, F, B, U, net, buckets, compEnd, commEnd:n, end:U.e, finalT:U.e, idle:Math.max(0, n-compEnd)};
   }
-  function statOps(S, i, which){ return S.net.filter(o => o.b.ls.includes(i) && (o.k === 'both' || (which === 'm' ? o.k === 'mean' : (o.k === 'max' || o.k === 'disp')))); }
   function lstate(S, i, t){
-    let contrib = 0, held = false, runF = null, runB = null;
-    for (let m=1;m<=MB;m++){
-      const f = S.F[i][m], b = S.B[i][m];
-      if (isDone(b,t)) contrib++;
-      if (isDone(f,t) && !isDone(b,t)) held = true;
-      if (isRun(f,t)) runF = f;
-      if (isRun(b,t)) runB = b;
-    }
-    const cleared = isDone(S.U, t);
-    const st = (which) => {
-      const ops = statOps(S, i, which);
-      if (cleared) return {fill:0, s:'clear'};
-      if (contrib < MB) return {fill:contrib, s:'acc'};
-      const run = ops.find(o => isRun(o,t));
-      if (run) return {fill:MB, s: run.k === 'max' ? 'max' : 'send'};
-      if (ops.every(o => isDone(o,t))) return {fill:MB, s:'done'};
-      return {fill:MB, s:'final'};
-    };
-    return {i, contrib, held, runF, runB, m:st('m'), d:st('d'), bucket:S.buckets.find(b => b.ls.includes(i))};
+    const f = S.F[i], b = S.B[i], op = S.net.find(o => o.b.ls.includes(i));
+    const s = isDone(S.U,t) ? 'clear' : (!isDone(b,t) ? 'empty' : (isRun(op,t) ? 'send' : (isDone(op,t) ? 'done' : 'final')));
+    return {i, s, held: isDone(f,t) && !isDone(b,t), runF: isRun(f,t), runB: isRun(b,t), bucket: op.b};
   }
   function lstatus(S, L, t){
     if (L.runF) return 'forward';
-    if (L.runB) return L.runB.m < MB ? 'kernel adds to S<sub>1</sub>, S<sub>2</sub>' : 'kernel: last addition';
-    const a = L.m.s, d = L.d.s, md = S.mode;
-    if (a === 'clear') return 'cleared for next step';
-    if (a === 'acc') return L.contrib ? `${L.contrib} of ${MB} added` : '';
-    if (a === 'done' && d === 'done') return 'Σ on both GPUs';
-    if (a === 'send' && d === 'send') return 'sending S<sub>1</sub> + S<sub>2</sub>';
-    if (a === 'send') return 'round 1: sending S<sub>1</sub>';
-    if (d === 'max') return 'round 2: MAX';
-    if (d === 'send') return 'round 3: sending S<sub>2</sub>';
-    if (a === 'done') return 'S<sub>1</sub> Σ · S<sub>2</sub> must wait';
-    if (md === 'after' && t + EPS < S.compEnd) return 'final · held to end';
+    if (L.runB) return `kernel writes ${S1}, ${S2}`;
+    if (L.s === 'clear') return 'cleared for next step';
+    if (L.s === 'empty') return '';
+    if (L.s === 'done') return 'Σ on both GPUs';
+    if (L.s === 'send') return `sending ${S1} + ${S2}`;
+    if (S.mode === 'after' && t + EPS < S.compEnd) return 'final · held to end';
     if (t + EPS < L.bucket.ready) return 'final · bucket not full';
     return 'final · in queue';
   }
-  function sbx(st, c){
-    const cls = st.s === 'final' || st.s === 'max' ? 'final' : (st.s === 'send' ? 'send' : (st.s === 'done' ? 'done' : ''));
-    let segs = ''; for (let j=1;j<=MB;j++) segs += `<i class="${j <= st.fill ? 'f' : ''}"></i>`;
-    return `<div class="sbx ${c} ${cls}">${segs}</div>`;
-  }
+  const sbx = (s, c) => `<div class="sbx ${c} ${s === 'final' || s === 'send' || s === 'done' ? s : ''}"><i class="${s === 'empty' || s === 'clear' ? '' : 'f'}"></i></div>`;
   function gpuHTML(S, t, idx){
     const run = S.comp.find(o => isRun(o,t)) || (isRun(S.U,t) ? S.U : null);
     let now = '', cls = '';
     if (run){
-      if (run.k === 'F') now = `<b>forward</b> · L${run.i} · micro-batch ${run.m}`;
-      else if (run.k === 'B'){ now = `<b>backward</b> · L${run.i} · micro-batch ${run.m}`; cls = 'bwd'; }
-      else { now = '<b>update</b>: S<sub>1</sub>, S<sub>2</sub> → σ, z, u → û, θ'; cls = 'upd'; }
+      if (run.k === 'F') now = `<b>forward</b> · L${run.i}`;
+      else if (run.k === 'B'){ now = `<b>backward</b> · L${run.i}`; cls = 'bwd'; }
+      else { now = `<b>update</b>: ${S1}, ${S2} → σ, z, u → û, θ`; cls = 'upd'; }
     } else if (t + EPS >= S.end) now = 'step finished';
     else if (t + EPS >= S.compEnd){ now = '<b>idle</b>, waiting for the network'; cls = 'idle'; }
-    let rows = `<div class="lr hd"><span></span><span>act.</span><span>S<sub>1</sub></span><span>S<sub>2</sub></span>${idx === 0 ? '<span>status</span>' : ''}</div>`;
+    let rows = `<div class="lr hd"><span></span><span>act.</span><span>${S1}</span><span>${S2}</span>${idx === 0 ? '<span>status</span>' : ''}</div>`;
     for (let i=NL;i>=1;i--){
       const L = lstate(S, i, t);
-      rows += `<div class="lr ${L.runB ? 'runb' : (L.runF ? 'runf' : '')}"><span class="nm">L${i}</span><div class="act ${L.held ? 'held' : ''}"></div>${sbx(L.m,'m')}${sbx(L.d,'d')}${idx === 0 ? `<span class="lst">${lstatus(S, L, t)}</span>` : ''}</div>`;
+      rows += `<div class="lr ${L.runB ? 'runb' : (L.runF ? 'runf' : '')}"><span class="nm">L${i}</span><div class="act ${L.held ? 'held' : ''}"></div>${sbx(L.s,'m')}${sbx(L.s,'d')}${idx === 0 ? `<span class="lst">${lstatus(S, L, t)}</span>` : ''}</div>`;
     }
     return `<div class="gpu-h"><b>GPU ${idx}</b><span>${idx === 0 ? 'first' : 'second'} half of the batch</span></div><div class="gnow ${cls}">${now}</div>${rows}<div class="ustate ${isRun(S.U,t) ? 'hot' : ''}"><span>ZEMA state û</span><i></i><span>1 per weight</span></div>`;
   }
-  const chipsFor = k => ({both:'<span class="chip m">S<sub>1</sub></span><span class="chip d">S<sub>2</sub></span>', mean:'<span class="chip m">S<sub>1</sub> · round 1</span>', disp:'<span class="chip d">S<sub>2</sub> · round 3</span>', max:'<span class="chip n">MAX · round 2</span>'})[k];
   function netHTML(S, t){
     const run = S.net.find(o => isRun(o,t));
     let body;
     if (run){
       const p = (t - run.s)/(run.e - run.s);
-      body = `<div class="xf"><span class="small muted">all-reduce in flight</span><b>${run.b.lab}</b><div class="chips">${chipsFor(run.k)}</div><div class="pbar"><i style="width:${(p*100).toFixed(0)}%"></i></div></div>`;
+      body = `<div class="xf"><span class="small muted">all-reduce in flight</span><b>${run.b.lab}</b><div class="chips"><span class="chip m">${S1}</span><span class="chip d">${S2}</span></div><div class="pbar"><i style="width:${(p*100).toFixed(0)}%"></i></div></div>`;
     } else if (S.net.every(o => isDone(o,t))) body = `<div class="xf"><b>idle</b><span class="small muted">every layer's statistics are summed over both GPUs</span></div>`;
-    else if (t + EPS < S.buckets[0].ready) body = `<div class="xf"><b>idle</b><span class="small muted">nothing to send: no layer is final until the last micro-batch’s backward pass reaches it</span></div>`;
+    else if (t + EPS < S.buckets[0].ready) body = `<div class="xf"><b>idle</b><span class="small muted">nothing to send yet: a layer is final only once the backward pass has computed it</span></div>`;
     else body = `<div class="xf"><b>idle</b><span class="small muted">${S.mode === 'after' ? 'final buckets are held until the backward pass ends' : 'waiting for the next bucket to fill'}</span></div>`;
-    const q = [...new Set(S.net.filter(o => o.s > t + EPS && t + EPS >= o.b.ready && o.k !== 'max').map(o => o.b.lab + (o.k === 'disp' ? ' S<sub>2</sub>' : (o.k === 'mean' ? ' S<sub>1</sub>' : ''))))];
+    const q = S.net.filter(o => o.s > t + EPS && t + EPS >= o.b.ready).map(o => o.b.lab);
     return `<div class="nh">Network</div><div class="wlab"><span>GPU 0</span><span>GPU 1</span></div><div class="wire ${run ? 'on' : ''}"></div><div class="wire rev ${run ? 'on' : ''}"></div>${body}${q.length ? `<span class="small muted">final, waiting to send:</span><div class="chips">${q.map(x => `<span class="chip">${x}</span>`).join('')}</div>` : ''}`;
   }
   function narrate(S, t){
     const lastC = S.comp.filter(o => isDone(o,t)).pop();
-    const lastN = S.net.filter(o => isDone(o,t)).sort((a,b) => a.e - b.e).pop();
+    const lastN = S.net.filter(o => isDone(o,t)).pop();
     const uDone = isDone(S.U, t);
     const held = []; for (let i=1;i<=NL;i++) if (lstate(S,i,t).held) held.push(i);
     const mem = held.length ? `Memory: activations of ${held.length === 1 ? 'L'+held[0] : 'L'+held[0]+'–L'+held[held.length-1]} are stored.` : 'Memory: no activations are stored.';
-    if (!lastC) return 'Press Step to run the first computation: micro-batch 1, forward through L1.';
+    if (!lastC) return 'Press Step to run the first computation: forward through L1.';
     const latestC = uDone ? S.U.e : lastC.e;
     const idleNow = t + EPS >= S.compEnd && t + EPS < S.U.s;
     let msg;
     if (lastN && lastN.e > latestC + EPS){
-      const nm = {both:'the all-reduce of S<sub>1</sub> and S<sub>2</sub>', mean:'round 1 (S<sub>1</sub>, for the global mean)', max:'round 2 (MAX, a common scale)', disp:'round 3 (S<sub>2</sub>, the dispersion)'}[lastN.k];
-      const res = {both:'both GPUs now hold the same S<sub>1</sub> and S<sub>2</sub>, summed over all examples', mean:'both GPUs now hold the global mean', max:'both GPUs have agreed a common scale', disp:'both GPUs now hold the same S<sub>2</sub>'}[lastN.k];
-      msg = `Network: ${nm} for ${lastN.b.lab} has finished, so ${res} for those layers.`;
+      msg = `Network: the all-reduce of ${S1} and ${S2} for ${lastN.b.lab} has finished, so both GPUs now hold the same ${S1} and ${S2}, summed over all examples, for those layers.`;
       if (idleNow) msg += ' <b class="c-warn">The GPU has no work left and is idle until the network finishes.</b>';
     } else if (uDone){
-      msg = 'Update: each GPU turns its summed S<sub>1</sub> and S<sub>2</sub> into σ, z and u, updates its single state û and the weights, and clears S<sub>1</sub> and S<sub>2</sub> for the next step.';
-    } else if (lastC.k === 'F') msg = `Micro-batch ${lastC.m}, forward through L${lastC.i}. Its activations are kept in memory because the backward pass will need them.`;
-    else if (lastC.m < MB) msg = `Micro-batch ${lastC.m}, backward through L${lastC.i}. The fused kernel adds this micro-batch's sums into L${lastC.i}'s S<sub>1</sub> and S<sub>2</sub> (${lastC.m} of ${MB}), and L${lastC.i}'s activations are freed. The sums are not final yet, so there is nothing to send.`;
+      msg = `Update: each GPU turns its summed ${S1} and ${S2} into σ, z and u, updates its single state û and the weights, and clears ${S1} and ${S2} for the next step.`;
+    } else if (lastC.k === 'F') msg = `Forward through L${lastC.i}. Its activations are kept in memory because the backward pass will need them.`;
     else {
       const i = lastC.i, b = S.buckets.find(x => x.ls.includes(i));
-      msg = `Last micro-batch, backward through L${i}. L${i}'s S<sub>1</sub> and S<sub>2</sub> receive their last addition and are now final, and its activations are freed.`;
+      msg = `Backward through L${i}. The fused kernel writes L${i}'s ${S1} and ${S2} in one go. With a single micro-batch nothing more will be added, so they are final at once, and L${i}'s activations are freed.`;
       if (S.mode === 'after') msg += ' In this schedule they are held until the whole backward pass has finished.';
       else if (b.ready > lastC.e + EPS) msg += ` Bucket ${b.lab} still waits for L${b.ls[b.ls.length-1]}.`;
       else {
-        const o = S.net.find(x => x.b === b && (x.k === 'both' || x.k === 'mean'));
-        const starts = Math.abs(o.s - lastC.e) < 1e-6;
-        if (S.mode === 'bucket') msg += ` Bucket ${b.lab} is full. Its all-reduce of S<sub>1</sub> and S<sub>2</sub> ${starts ? (i === 1 ? 'starts now, but no layers are left to compute, so this last transfer cannot be hidden' : 'starts now, while the GPU moves on to the next layer down') : 'joins the queue behind the transfer in progress'}.`;
-        else msg += ` Bucket ${b.lab} is full. Its S<sub>1</sub> (round 1) ${starts ? 'starts now' : 'joins the queue'}. Its S<sub>2</sub> cannot follow yet: rounds 2 and 3 need round 1's global mean, so they wait for the backward pass to end.`;
+        const o = S.net.find(x => x.b === b), starts = Math.abs(o.s - lastC.e) < 1e-6;
+        msg += ` Bucket ${b.lab} is full. Its all-reduce of ${S1} and ${S2} ${starts ? (i === 1 ? 'starts now, but no layers are left to compute, so this last transfer cannot be hidden' : 'starts now, while the GPU moves on to the next layer down') : 'joins the queue behind the transfer in progress'}.`;
       }
       if (idleNow) msg += ' <b class="c-warn">The GPU now has no work left and waits for the network.</b>';
     }
@@ -281,11 +241,11 @@ function segGroup(selector, attr, onPick){
     el('text',{x:0,y:yA+38,class:'f-muted','font-size':11},svg,'in memory');
     const defs = el('defs',{},svg), cp = el('clipPath',{id:`${P}clip`},defs);
     ov.clip = el('rect',{x:X0, y:0, width:0, height:236},cp);
-    for (let m=1;m<=MB;m++){
-      const a = X(S.F[1][m].s), b = X(S.B[1][m].e);
-      el('line',{x1:a+1,x2:b-1,y1:yC-8,y2:yC-8,class:'s-muted'},svg);
-      el('text',{x:(a+b)/2,y:yC-13,'text-anchor':'middle',class: m === MB ? 'f-ink' : 'f-muted','font-size':12,'font-weight': m === MB ? 600 : 400},svg, m === MB ? `micro-batch ${MB} (last): statistics become final` : 'micro-batch ' + m);
-    }
+    const f0 = X(S.F[1].s), f1 = X(S.F[NL].e), b1 = X(S.B[1].e);
+    el('line',{x1:f0+1,x2:f1-1,y1:yC-8,y2:yC-8,class:'s-muted'},svg);
+    el('text',{x:(f0+f1)/2,y:yC-13,'text-anchor':'middle',class:'f-muted','font-size':12},svg,'forward');
+    el('line',{x1:f1+1,x2:b1-1,y1:yC-8,y2:yC-8,class:'s-muted'},svg);
+    el('text',{x:(f1+b1)/2,y:yC-13,'text-anchor':'middle',class:'f-ink','font-size':12,'font-weight':600},svg,'backward: each layer is final once computed');
     if (S.idle > EPS){
       el('rect',{x:X(S.compEnd),y:yN-3,width:X(S.commEnd)-X(S.compEnd),height:hN+6,class:'f-warn-t'},svg);
       el('rect',{x:X(S.compEnd),y:yC-3,width:X(S.U.s)-X(S.compEnd),height:hC+6,class:'f-warn-t'},svg);
@@ -296,23 +256,18 @@ function segGroup(selector, attr, onPick){
       el('rect',{x:X0,y:yN,width:X1-X0,height:hN,class:'f-sunk',rx:3,opacity:0.6},parent);
       for (const o of S.comp){
         el('rect',{x:X(o.s)+0.5,y:yC,width:Math.max(1,X(o.e)-X(o.s)-1),height:hC,class: o.k === 'F' ? 'f-fwd' : 'f-bwd'},parent);
-        if (o.k === 'B' && o.m === MB) el('text',{x:(X(o.s)+X(o.e))/2,y:yC+19,'text-anchor':'middle',class:'f-surface','font-size':10,'font-weight':600},parent,'L'+o.i);
+        el('text',{x:(X(o.s)+X(o.e))/2,y:yC+19,'text-anchor':'middle',class: o.k === 'F' ? 'f-ink' : 'f-surface','font-size':10,'font-weight':600},parent,'L'+o.i);
       }
       el('rect',{x:X(S.U.s)+0.5,y:yC,width:X(S.U.e)-X(S.U.s)-1,height:hC,class:'f-upd'},parent);
       el('text',{x:(X(S.U.s)+X(S.U.e))/2,y:yC+19,'text-anchor':'middle',class:'f-ink','font-size':10},parent,'upd');
       for (const o of S.net){
-        const x0 = X(o.s)+0.5, w = Math.max(1.5, X(o.e)-X(o.s)-1);
-        if (o.k === 'both'){
-          const lw = LAT/(o.e-o.s)*w;
-          el('rect',{x:x0,y:yN,width:lw,height:hN,class:'f-muted',opacity:0.4},parent);
-          el('rect',{x:x0+lw,y:yN,width:(w-lw)/2,height:hN,class:'f-mean'},parent);
-          el('rect',{x:x0+lw+(w-lw)/2,y:yN,width:(w-lw)/2,height:hN,class:'f-disp'},parent);
-        } else el('rect',{x:x0,y:yN,width:w,height:hN,class: o.k === 'mean' ? 'f-mean' : (o.k === 'disp' ? 'f-disp' : 'f-net')},parent);
-        if (w > 40 && o.k !== 'max') el('text',{x:x0+w/2,y:yN+19,'text-anchor':'middle',class:'f-surface','font-size':10,'font-weight':600},parent,o.b.lab);
+        const x0 = X(o.s)+0.5, w = Math.max(1.5, X(o.e)-X(o.s)-1), lw = LAT/(o.e-o.s)*w;
+        el('rect',{x:x0,y:yN,width:lw,height:hN,class:'f-muted',opacity:0.4},parent);
+        el('rect',{x:x0+lw,y:yN,width:(w-lw)/2,height:hN,class:'f-mean'},parent);
+        el('rect',{x:x0+lw+(w-lw)/2,y:yN,width:(w-lw)/2,height:hN,class:'f-disp'},parent);
+        if (w > 40) el('text',{x:x0+w/2,y:yN+19,'text-anchor':'middle',class:'f-surface','font-size':10,'font-weight':600},parent,o.b.lab);
       }
-      const ev = [];
-      for (const o of S.comp){ ev.push([o.e, o.k === 'F' ? 1 : -1]); }
-      ev.sort((a,b) => a[0]-b[0]);
+      const ev = S.comp.map(o => [o.e, o.k === 'F' ? 1 : -1]);
       const Y = c => yA + hA - c/NL*hA;
       let c = 0, d = `M${X(0)},${Y(0)}`;
       for (const [tt, dc] of ev){ d += ` L${X(tt)},${Y(c)}`; c += dc; d += ` L${X(tt)},${Y(c)}`; }
@@ -326,7 +281,7 @@ function segGroup(selector, attr, onPick){
     el('text',{x:X(S.compEnd)-4,y:yA-6,'text-anchor':'end',class:'f-muted','font-size':11},svg,'backward ends');
     ov.ph = el('line',{x1:X0,x2:X0,y1:yC-4,y2:yA+hA+4,class:'s-ink','stroke-width':2},svg);
     ov.phT = el('text',{x:X0,y:yA+hA+18,'text-anchor':'middle',class:'f-ink','font-size':11,'font-weight':600},svg,'now');
-    const names = {after:'No overlap', bucket:'Bucketed overlap (rank-local)', exact:'Exact pooling (round 1 overlaps)'};
+    const names = {after:'No overlap', bucket:'Bucketed overlap'};
     q$(`#${P}-mini`).innerHTML = OMODES.map(m => {
       const r = all[m];
       return `<div class="mrow${m === ov.mode ? ' on' : ''}"><span>${names[m]}</span><div class="tr"><i style="width:${r.end/tMax*100}%"></i><i class="x" style="left:${r.compEnd/tMax*100}%;width:${r.idle/tMax*100}%"></i></div><span class="v">step ${r.end.toFixed(1)} · idle ${r.idle.toFixed(1)}</span></div>`;
@@ -352,12 +307,6 @@ function segGroup(selector, attr, onPick){
     q$(`#${P}-step`).disabled = t + EPS >= S.finalT;
     q$(`#${P}-play`).textContent = ov.raf ? 'Pause' : (t + EPS >= S.finalT ? 'Replay' : 'Play');
   }
-  function oschedAll(){ ov.all = {}; for (const m of OMODES) ov.all[m] = osched(m, ov.g, ov.k); }
-  function orebuild(){
-    oschedAll(); ov.S = ov.all[ov.mode]; ov.t = Math.min(ov.t, ov.S.finalT);
-    ov.sig0 = ov.sig1 = '';
-    drawOGantt(); orender();
-  }
   function ostop(){ if (ov.raf){ cancelAnimationFrame(ov.raf); ov.raf = null; } }
   function onext(){
     const S = ov.S, t = ov.t;
@@ -369,7 +318,6 @@ function segGroup(selector, attr, onPick){
   }
   q$(`#${P}-step`).addEventListener('click', () => { ostop(); ov.t = onext(); orender(); });
   q$(`#${P}-reset`).addEventListener('click', () => { ostop(); ov.t = 0; orender(); });
-  q$(`#${P}-last`).addEventListener('click', () => { ostop(); ov.t = ov.S.F[1][MB].s; orender(); });
   q$(`#${P}-play`).addEventListener('click', () => {
     if (ov.raf){ ostop(); orender(); return; }
     if (ov.t + EPS >= ov.S.finalT) ov.t = 0;
@@ -383,13 +331,9 @@ function segGroup(selector, attr, onPick){
     ov.raf = requestAnimationFrame(tick); orender();
   });
   segGroup(`[data-${P}m]`, `data-${P}m`, (m) => { ov.mode = m; ov.S = ov.all[m]; ov.t = Math.min(ov.t, ov.S.finalT); ov.sig0 = ov.sig1 = ''; drawOGantt(); orender(); });
-  const ob = q$(`#${P}-b`), ok = q$(`#${P}-k`);
-  function osliders(){ ov.g = +ob.value; ov.k = +ok.value/10; q$(`#${P}-bv`).textContent = ov.g; q$(`#${P}-kv`).textContent = (ov.k/TB).toFixed(2).replace(/0$/,'') + '× its backward'; }
-  [ob, ok].forEach(x => x.addEventListener('input', () => { osliders(); orebuild(); }));
-  osliders();
-  oschedAll();
+  ov.all = {}; for (const m of OMODES) ov.all[m] = osched(m);
   ov.S = ov.all.bucket;
-  ov.t = ov.S.B[4][MB].e;
+  ov.t = ov.S.B[4].e;
   drawOGantt(); orender();
 })();
 })();
